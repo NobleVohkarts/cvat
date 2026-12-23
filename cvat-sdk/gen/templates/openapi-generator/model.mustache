@@ -48,7 +48,12 @@ def lazy_import():
 {{> model_templates/model_simple }}
 {{/isArray}}
 {{#isEnum}}
+{{#isString}}
+{{> model_templates/model_string_enum }}
+{{/isString}}
+{{^isString}}
 {{> model_templates/model_simple }}
+{{/isString}}
 {{/isEnum}}
 {{#isAlias}}
 {{> model_templates/model_simple }}

@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MIT
 
 import pickle
-from copy import deepcopy
+from copy import copy, deepcopy
 
+import pytest
 from cvat_sdk import models
 from deepdiff import DeepDiff
 
@@ -122,3 +123,29 @@ def test_models_are_pickleable():
 
     assert unpickled_model.id == model.id
     assert unpickled_model.name == model.name
+
+
+@pytest.mark.parametrize(
+    "make_copy",
+    [
+        pytest.param(copy, id="copy"),
+        pytest.param(deepcopy, id="deepcopy"),
+        pytest.param(lambda value: pickle.loads(pickle.dumps(value)), id="pickle"),
+    ],
+)
+def test_can_copy_string_enum_models(make_copy):
+    enum_copy = make_copy(models.ShapeType("rectangle"))
+
+    assert isinstance(enum_copy, models.ShapeType)
+    assert enum_copy == "rectangle"
+    assert enum_copy.value == "rectangle"
+
+
+def test_can_deepcopy_model_with_string_enum_field():
+    shape = models.LabeledShapeRequest(
+        frame=0, label_id=1, type="rectangle", points=[1.0, 2.0, 3.0, 4.0]
+    )
+
+    shape_copy = deepcopy(shape)
+
+    assert shape_copy.type == "rectangle"
