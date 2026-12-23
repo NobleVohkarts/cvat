@@ -121,10 +121,6 @@ class IModelData:
 class OpenApiModel(object):
     """The base class for all OpenAPIModels"""
 
-{{> model_templates/method_set_attribute }}
-
-{{> model_templates/methods_shared }}
-
     def __new__(cls, *args, **kwargs):
         # this function uses the discriminator to
         # pick a new schema/class to instantiate because a discriminator
@@ -354,6 +350,14 @@ class OpenApiModel(object):
         new_inst = new_cls._new_from_openapi_data(*args, **kwargs)
         return new_inst
 
+
+class ModelWithDataStore(OpenApiModel):
+    """The parent class of models that keep their attribute values in `_data_store`"""
+
+{{> model_templates/method_set_attribute }}
+
+{{> model_templates/methods_shared }}
+
     def __setstate__(self, state):
         # This is the same as the default implementation. We override it,
         # because unpickling attempts to access `obj.__setstate__` on an uninitialized
@@ -362,7 +366,8 @@ class OpenApiModel(object):
         # exist in an uninitialized object.
         self.__dict__.update(state)
 
-class ModelSimple(OpenApiModel):
+
+class ModelSimple(ModelWithDataStore):
     """the parent class of models whose type != object in their
     swagger/openapi"""
 
@@ -436,7 +441,7 @@ class ModelStringEnum(str, ModelSimple):
         return str.__getitem__(self, name)
 
 
-class ModelNormal(OpenApiModel):
+class ModelNormal(ModelWithDataStore):
     """the parent class of models whose type == object in their
     swagger/openapi"""
 
@@ -445,7 +450,7 @@ class ModelNormal(OpenApiModel):
 {{> model_templates/methods_todict_tostr_eq_shared}}
 
 
-class ModelComposed(OpenApiModel):
+class ModelComposed(ModelWithDataStore):
     """the parent class of models whose type == object in their
     swagger/openapi and have oneOf/allOf/anyOf
 
