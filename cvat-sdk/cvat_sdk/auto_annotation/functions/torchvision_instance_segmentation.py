@@ -17,36 +17,53 @@ from cvat_sdk.masks import encode_mask
 from ._torchvision import TorchvisionFunction
 
 
-def _is_positively_oriented(contour: np.ndarray) -> bool:
+def _signed_area(contour: np.ndarray) -> float:
     ys, xs = contour.T
 
-    # This is the shoelace formula, except we only need the sign of the result,
-    # so we compare instead of subtracting. Compared to the typical formula,
-    # the sign is inverted, because the Y axis points downwards.
-    return np.sum(xs * np.roll(ys, -1)) < np.sum(ys * np.roll(xs, -1))
+    # With Y pointing downwards, outer contours have a positive shoelace sum.
+    return (np.sum(xs * np.roll(ys, -1)) - np.sum(ys * np.roll(xs, -1))) / 2
 
 
 def _generate_shapes(
     context: cvataa.DetectionFunctionContext, box: Tensor, mask: Tensor, label: Tensor
 ) -> Iterator[models.LabeledShapeRequest]:
     LEVEL = 0.5
+    MIN_AREA_RATIO = 0.75
 
     if context.conv_mask_to_poly:
+        mask_array = mask[0].detach().numpy()
+        height, width = mask_array.shape
+        # A polygon confined to a single row or column has zero area.
+        if height < 2 or width < 2:
+            return
+
+        # find_contours can leave contours open at image edges. Add a background
+        # border only when foreground reaches an edge to avoid copying every mask.
+        edges = (mask_array[0], mask_array[-1], mask_array[:, 0], mask_array[:, -1])
+        touches_border = any(np.any(edge >= LEVEL) for edge in edges)
+        if touches_border:
+            mask_array = np.pad(mask_array, 1)
+
         # Since we treat mask values of exactly LEVEL as true, we'd like them
         # to also be considered high by find_contours. And for that, the level
         # parameter must be slightly less than LEVEL.
-        # A background border closes contours that touch an image edge.
-        padded_mask = np.pad(mask[0].detach().numpy(), 1, constant_values=0)
-        contours = measure.find_contours(padded_mask, level=math.nextafter(LEVEL, 0))
+        contours = measure.find_contours(mask_array, level=math.nextafter(LEVEL, 0))
 
         for contour in contours:
-            contour -= 1
-            if len(contour) < 3 or _is_positively_oriented(contour):
+            if touches_border:
+                contour = np.clip(contour - 1, 0, (height - 1, width - 1))
+
+            area = _signed_area(contour)
+            if area <= 0:
                 continue
 
-            approx_contour = measure.approximate_polygon(contour, tolerance=2.5)
-
-            if len(approx_contour) < 3:
+            # A thin rectangle can simplify to a triangle with only half its area.
+            # Retry at subpixel precision to avoid keeping every point on long edges.
+            for tolerance in (2.5, 0.25):
+                approx_contour = measure.approximate_polygon(contour, tolerance=tolerance)
+                if _signed_area(approx_contour) >= MIN_AREA_RATIO * area:
+                    break
+            else:
                 approx_contour = contour
 
             yield cvataa.polygon(label.item(), approx_contour[:, ::-1].ravel().tolist())

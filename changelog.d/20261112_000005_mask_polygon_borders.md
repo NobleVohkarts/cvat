@@ -1,5 +1,5 @@
 ### Fixed
 
-- \[SDK\] Preserve closed outer polygons when torchvision instance masks touch
-  an image edge or cover the entire image.
-  (<https://github.com/cvat-ai/cvat/issues/11479>)
+- \[SDK\] Fixed missing or truncated polygons at image edges and excessive
+  area loss for narrow objects in `torchvision_instance_segmentation`
+  (<https://github.com/cvat-ai/cvat/pull/11480>)

@@ -9,7 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace as namespace
 
 import cvat_sdk.auto_annotation as cvataa
+import numpy as np
 import PIL.Image
+import PIL.ImageDraw
 import pytest
 from cvat_sdk import Client, models
 from cvat_sdk.attributes import attribute_vals_from_dict, number_attribute_values
@@ -1086,6 +1088,7 @@ class TestTaskAutoAnnotation:
 
 
 if torchvision_models is not None:
+    import cvat_sdk.auto_annotation.functions.torchvision_instance_segmentation as tis
     import torch
     import torch.nn as nn
 
@@ -1189,6 +1192,25 @@ if torchvision_models is not None:
         car_label_id = weights.meta["categories"].index("car")
 
         return FakeTorchvisionInstanceSegmenter(label_id=car_label_id)
+
+    class FakeTorchvisionSingleMaskSegmenter(nn.Module):
+        def __init__(self, label_id: int, mask: torch.Tensor) -> None:
+            super().__init__()
+            self._label_id = label_id
+            self._mask = mask
+
+        def forward(self, images: list[torch.Tensor]) -> list[dict]:
+            height, width = self._mask.shape
+            assert all(image.shape[1:] == (height, width) for image in images)
+            return [
+                {
+                    "labels": torch.tensor([self._label_id]),
+                    "boxes": torch.tensor([[0, 0, width, height]]),
+                    "masks": self._mask[None, None],
+                    "scores": torch.tensor([1.0]),
+                }
+                for _ in images
+            ]
 
     class FakeTorchvisionKeypointDetector(nn.Module):
         def __init__(self, label_id: int, keypoint_names: list[str]) -> None:
@@ -1309,12 +1331,11 @@ class TestAutoAnnotationFunctions:
         assert annotations.shapes[0].type.value == "rectangle"
         assert annotations.shapes[0].points == [1, 2, 3, 4]
 
-    def test_torchvision_instance_segmentation(self, monkeypatch: pytest.MonkeyPatch):
+    def test_torchvision_instance_segmentation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self._create_task([models.PatchedLabelRequest(name="car")])
 
         monkeypatch.setattr(torchvision_models, "get_model", fake_get_instance_segmentation_model)
 
-        import cvat_sdk.auto_annotation.functions.torchvision_instance_segmentation as tis
         from cvat_sdk.masks import encode_mask
 
         cvataa.annotate_task(
@@ -1358,6 +1379,79 @@ class TestAutoAnnotationFunctions:
         # check that all points are within the expected area.
         for x, y in zip(*[iter(annotations.shapes[0].points)] * 2):
             assert expected_bitmap[round(y), round(x)]
+
+    # Regression for https://github.com/cvat-ai/cvat/issues/11479
+    @pytest.mark.parametrize(
+        "regions, foreground",
+        [
+            pytest.param([(0, 30, 40, 70)], 1.0, id="one-edge"),
+            pytest.param([(0, 30, 100, 70)], 1.0, id="opposite-edges"),
+            pytest.param([(0, 0, 100, 100)], 1.0, id="full-image"),
+            pytest.param([(0, 0, 100, 100)], 0.5, id="full-at-threshold"),
+            pytest.param([(0, 0, 30, 30), (60, 70, 100, 100)], 1.0, id="separate-corners"),
+            pytest.param([(40, 5, 43, 91)], 0.5, id="thin-interior"),
+            pytest.param([(0, 3, 2, 15)], 1.0, id="thin-at-edge"),
+            pytest.param([(5, 0, 91, 3)], 1.0, id="thin-top-edge"),
+            pytest.param([(0, 3, 4, 15)], 0.5, id="thin-left-at-threshold"),
+            pytest.param([], 1.0, id="empty"),
+        ],
+    )
+    def test_torchvision_mask_to_polygon(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        regions: list[tuple[int, int, int, int]],
+        foreground: float,
+    ) -> None:
+        self._create_task([models.PatchedLabelRequest(name="car")])
+        mask = torch.zeros((100, 100))
+        for left, top, right, bottom in regions:
+            mask[top:bottom, left:right] = foreground
+
+        def fake_get_model(name: str, weights: torchvision_models.WeightsEnum) -> nn.Module:
+            return FakeTorchvisionSingleMaskSegmenter(weights.meta["categories"].index("car"), mask)
+
+        monkeypatch.setattr(torchvision_models, "get_model", fake_get_model)
+
+        cvataa.annotate_task(
+            self.client,
+            self.task.id,
+            tis.create("maskrcnn_resnet50_fpn_v2", "COCO_V1"),
+            allow_unmatched_labels=True,
+            conv_mask_to_poly=True,
+        )
+
+        shapes = self.task.get_annotations().shapes
+        assert len(shapes) == len(regions)
+        if not regions:
+            return
+
+        height, width = mask.shape
+        image = PIL.Image.new("1", (width, height))
+        draw = PIL.ImageDraw.Draw(image)
+        for shape in shapes:
+            assert shape.type.value == "polygon"
+            points = np.asarray(shape.points).reshape(-1, 2)
+            x, y = points.T
+            assert np.array_equal(points[0], points[-1])
+            assert np.all((0 <= x) & (x <= width - 1))
+            assert np.all((0 <= y) & (y <= height - 1))
+            assert x[:-1] @ y[1:] != y[:-1] @ x[1:]
+            draw.polygon(shape.points, fill=1)
+
+        expected = mask.numpy() >= 0.5
+        actual = np.asarray(image)
+        assert np.count_nonzero(actual & expected) / np.count_nonzero(actual | expected) > 0.9
+
+    @pytest.mark.parametrize("width, height", [(1, 24), (24, 1)])
+    def test_one_dimensional_mask_has_no_polygon(
+        self, monkeypatch: pytest.MonkeyPatch, width: int, height: int
+    ) -> None:
+        model = FakeTorchvisionSingleMaskSegmenter(label_id=1, mask=torch.zeros((height, width)))
+        monkeypatch.setattr(torchvision_models, "get_model", lambda name, weights: model)
+        function = tis.create("maskrcnn_resnet50_fpn_v2", "COCO_V1")
+        context = namespace(conf_threshold=None, conv_mask_to_poly=True)
+
+        assert function.detect(context, PIL.Image.new("RGB", (width, height))) == []
 
     def test_torchvision_keypoint_detection(self, monkeypatch: pytest.MonkeyPatch):
         self._create_task(
