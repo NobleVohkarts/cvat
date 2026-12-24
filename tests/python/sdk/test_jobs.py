@@ -261,9 +261,7 @@ class TestJobUsecases(TestDatasetExport):
     ):
         # A local import must not read the file
         # from the task's cloud source storage
-        assert (
-            fxt_new_task_with_source_storage.source_storage.location.value == Location.CLOUD_STORAGE
-        )
+        assert fxt_new_task_with_source_storage.source_storage.location == Location.CLOUD_STORAGE
         job = fxt_new_task_with_source_storage.get_jobs()[0]
 
         job.import_annotations("COCO 1.0", fxt_coco_file)

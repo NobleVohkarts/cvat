@@ -91,10 +91,10 @@ class AgentDetectionFunctionDriver(AgentFunctionDriver[cvataa.DetectionFunctionS
             if not attr:
                 raise IncompatibleFunctionError(f"{attr_desc} is not supported.")
 
-            if remote_attr["input_type"] != attr.input_type.value:
+            if remote_attr["input_type"] != attr.input_type:
                 raise IncompatibleFunctionError(
                     f"{attr_desc} has input type {remote_attr['input_type']!r},"
-                    f" but the function object declares input type {attr.input_type.value!r}."
+                    f" but the function object declares input type {attr.input_type!r}."
                 )
 
             if remote_attr["values"] != attr.values:

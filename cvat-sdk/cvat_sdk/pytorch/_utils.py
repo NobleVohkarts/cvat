@@ -12,7 +12,7 @@ from cvat_sdk.masks import decode_mask
 
 def shape_bbox(shape: models.LabeledShape) -> tuple[float, float, float, float]:
     """Return the axis-aligned bounding box as (x_min, y_min, x_max, y_max)."""
-    match shape.type.value:
+    match shape.type:
         case "mask":
             if len(shape.points) < 5:
                 raise ValueError("encoded mask has too few elements")
@@ -28,12 +28,12 @@ def shape_bbox(shape: models.LabeledShape) -> tuple[float, float, float, float]:
             xs, ys = shape.points[::2], shape.points[1::2]
             return min(xs), min(ys), max(xs), max(ys)
         case _:
-            raise AssertionError(f"unsupported shape type: {shape.type.value!r}")
+            raise AssertionError(f"unsupported shape type: {shape.type!r}")
 
 
 def draw_mask(shape: models.LabeledShape, image_size: tuple[int, int]) -> np.ndarray:
     """Return a writable boolean mask for an image of size (width, height)."""
-    match shape.type.value:
+    match shape.type:
         case "mask":
             width, height = image_size
             return decode_mask(shape.points, image_width=width, image_height=height)
@@ -42,4 +42,4 @@ def draw_mask(shape: models.LabeledShape, image_size: tuple[int, int]) -> np.nda
             PIL.ImageDraw.Draw(image).polygon(shape.points, fill=1)
             return np.array(image)
         case _:
-            raise AssertionError(f"unsupported shape type: {shape.type.value!r}")
+            raise AssertionError(f"unsupported shape type: {shape.type!r}")

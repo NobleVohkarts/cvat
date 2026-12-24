@@ -331,7 +331,7 @@ class TestCliTasks(TestCliBase):
         )
 
         annotations = fxt_new_task.get_annotations()
-        assert annotations.shapes[0].type.value == "mask"
+        assert annotations.shapes[0].type == "mask"
 
         self.run_cli(
             "task",
@@ -343,7 +343,7 @@ class TestCliTasks(TestCliBase):
         )
 
         annotations = fxt_new_task.get_annotations()
-        assert annotations.shapes[0].type.value == "polygon"
+        assert annotations.shapes[0].type == "polygon"
 
     def test_legacy_alias(self, caplog):
         # All legacy aliases are implemented the same way;
