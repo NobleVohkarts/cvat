@@ -6,11 +6,10 @@
 import json
 from types import SimpleNamespace
 
-from cvat_sdk.api_client import ApiClient, Configuration
-from cvat_sdk.api_client.api.tasks_api import TasksApi
-
 import pytest
 from cvat_sdk import models
+from cvat_sdk.api_client import ApiClient, Configuration
+from cvat_sdk.api_client.api.tasks_api import TasksApi
 from cvat_sdk.api_client.exceptions import ApiTypeError, ApiValueError
 from cvat_sdk.api_client.model_utils import to_json
 
