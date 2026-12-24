@@ -5,12 +5,13 @@
 import json
 import operator
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
-from shared.utils.config import ASSETS_DIR
+from shared.utils.config import ASSETS_DIR, SHARE_DIR
 
 
 class Container:
@@ -163,6 +164,12 @@ def projects_wlc(projects, labels):  # projects with labels count
 def jobs():
     with open(ASSETS_DIR / "jobs.json") as f:
         return Container(json.load(f)["results"])
+
+
+@pytest.fixture(scope="session")
+def tasks_with_replicas(tasks, jobs):
+    task_ids = {j["task_id"] for j in jobs if j["type"] == "replica"}
+    return Container([t for t in tasks if t["id"] in task_ids])
 
 
 @pytest.fixture(scope="session")
@@ -620,3 +627,8 @@ def access_tokens_by_username(raw_access_tokens_by_username):
         data[username] = extended_user_tokens
 
     return data
+
+
+@pytest.fixture(scope="session")
+def fxt_local_audio_file_path() -> Generator[Path, None, None]:
+    yield SHARE_DIR / "audio" / "sample1.mp3"

@@ -4,6 +4,7 @@
 
 import logging
 import os
+import sys
 from enum import Enum
 from http import HTTPStatus
 from pathlib import Path
@@ -20,17 +21,18 @@ logger = logging.getLogger(__name__)
 
 CVAT_ROOT_DIR = next(dir.parent for dir in Path(__file__).parents if dir.name == "tests")
 CVAT_DB_DIR = ASSETS_DIR / "cvat_db"
-CLICKHOUSE_INIT_SCRIPT = "components/analytics/clickhouse/init.py"
+CLICKHOUSE_INIT_SCRIPT = "/opt/cvat/components/analytics/clickhouse/init.py"
 PREFIX = "test"
 
 CONTAINER_NAME_FILES = ["docker-compose.tests.yml"]
 
 DC_FILES = CONTAINER_NAME_FILES + [
     "docker-compose.dev.yml",
+    "tests/docker-compose.static_cache.yml",
     "tests/docker-compose.file_share.yml",
-    "tests/docker-compose.minio.yml",
+    "tests/docker-compose.moto.yml",
     "tests/docker-compose.pat_settings.yml",
-    "tests/docker-compose.test_servers.yml",
+    "tests/docker-compose.webhook_receiver.yml",
 ]
 
 
@@ -102,6 +104,14 @@ def pytest_addoption(parser):
         default="local",
         choices=("kube", "local"),
         help="Platform identifier - 'kube' or 'local'. (default: %(default)s)",
+    )
+
+    group._addoption(
+        "--no-coverage-collection",
+        action="store_true",
+        help=("""Don't collect the code coverage results from the containers at the end of the
+            session. The coverage statistics collection inside the containers is managed
+            by the COVERAGE_PROCESS_START env. variable separately (default: %(default)s)"""),
     )
 
 
@@ -254,6 +264,7 @@ def _get_redis_inmem_keys_to_keep():
         "rq:worker:",
         "rq:workers",
         "rq:scheduler_instance:",
+        "rq:scheduler-lock:",
         "rq:queues:",
         "cvat:applied_migrations",
         "cvat:applied_migration:",
@@ -302,18 +313,18 @@ def running_containers():
 def dump_db():
     if "test_cvat_server_1" not in running_containers():
         pytest.exit("CVAT is not running")
-    with open(CVAT_DB_DIR / "data.json", "w") as f:
-        try:
-            run(  # nosec
-                "docker exec test_cvat_server_1 \
-                    python manage.py dumpdata \
-                    --indent 2 --natural-foreign \
-                    --exclude=auth.permission --exclude=contenttypes".split(),
-                stdout=f,
-                check=True,
-            )
-        except CalledProcessError:
-            pytest.exit("Database dump failed.\n")
+    try:
+        run(  # nosec
+            [
+                sys.executable,
+                str(Path(__file__).resolve().parents[1] / "utils" / "dump_test_db.py"),
+                "--output",
+                str(CVAT_DB_DIR / "data.json"),
+            ],
+            check=True,
+        )
+    except CalledProcessError:
+        pytest.exit("Database dump failed.\n")
 
 
 def create_compose_files(container_name_files):
@@ -517,11 +528,18 @@ def local_start(
         wait_for_services(waiting_time)
 
         docker_exec_cvat(
-            ["sh", "-c", "./manage.py flush --no-input && ./manage.py loaddata /tmp/data.json"]
+            [
+                "sh",
+                "-c",
+                "./manage.py flush --no-input && ./manage.py loaddata_sorted /tmp/data.json",
+            ]
         )
         docker_exec(
             Container.DB, "psql -U root -d postgres -v from=cvat -v to=test_db -f /tmp/restore.sql"
         )
+    else:
+        # The containers might still require recreation if the environment changed
+        wait_for_services(waiting_time)
 
     if start:
         pytest.exit("All necessary containers have been created and started.", returncode=0)
@@ -541,7 +559,7 @@ def kube_start(cvat_db_dir, keep_data):
     wait_for_services()
 
     kube_exec_cvat(
-        ["sh", "-c", "./manage.py flush --no-input && ./manage.py loaddata /tmp/data.json"]
+        ["sh", "-c", "./manage.py flush --no-input && ./manage.py loaddata_sorted /tmp/data.json"]
     )
 
     kube_exec_cvat_db(
@@ -568,13 +586,15 @@ def session_finish(session):
     platform = session.config.getoption("--platform")
 
     if platform == "local":
-        if os.environ.get("COVERAGE_PROCESS_START"):
+        if os.environ.get("COVERAGE_PROCESS_START") and not session.config.getoption(
+            "--no-coverage-collection"
+        ):
             collect_code_coverage_from_containers()
 
 
 def collect_code_coverage_from_containers():
     for container in Container.covered():
-        process_command = "python3"
+        process_command = "python"
 
         # find process with code coverage
         pid = docker_exec(container, f"pidof {process_command} -o 1")

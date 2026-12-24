@@ -8,15 +8,16 @@ import Button from 'antd/lib/button';
 import { MenuProps } from 'antd/lib/menu';
 import Icon, {
     LinkOutlined, CopyOutlined, BlockOutlined, RetweetOutlined, DeleteOutlined, EditOutlined,
-    FunctionOutlined,
+    FunctionOutlined, VerticalAlignBottomOutlined,
 } from '@ant-design/icons';
 
 import {
     BackgroundIcon, ForegroundIcon, ResetPerspectiveIcon, ColorizeIcon, SliceIcon,
-    OneLayerBackwardIcon, OneLayerForwardIcon, SimplifyIcon,
+    OneLayerBackwardIcon, OneLayerForwardIcon, SimplifyIcon, RotateIcon,
 } from 'icons';
 import CVATTooltip from 'components/common/cvat-tooltip';
 import { ColorBy } from 'reducers';
+import type { OrientationAngle } from 'utils/change-object-orientation';
 import {
     DimensionType, Job, ObjectType, ShapeType,
 } from 'cvat-core-wrapper';
@@ -40,17 +41,20 @@ interface Props {
     toOneLayerForwardShortcut: string;
     removeShortcut: string;
     runAnnotationsActionShortcut: string;
+    closeMenu(): void;
     changeColor(value: string): void;
     copy(): void;
-    remove(): void;
+    remove?(): void;
     propagate(): void;
     createURL(): void;
     switchOrientation(): void;
+    changeOrientation(degrees: OrientationAngle): void;
     toBackground(): void;
     toForeground(): void;
     toOneLayerBackward(): void;
     toOneLayerForward(): void;
     resetCuboidPerspective(): void;
+    setLayerPopoverVisible(visible: boolean): void;
     setColorPickerVisible(visible: boolean): void;
     edit(): void;
     slice(): void;
@@ -62,6 +66,21 @@ interface Props {
 interface ItemProps {
     toolProps: Props;
 }
+
+const ORIENTATION_OPTIONS: Record<OrientationAngle, { icon: JSX.Element; label: string }> = {
+    90: {
+        icon: <Icon component={RotateIcon} className='cvat-object-item-menu-orientation-icon clockwise' />,
+        label: '90°',
+    },
+    '-90': {
+        icon: <Icon component={RotateIcon} className='cvat-object-item-menu-orientation-icon' />,
+        label: '90°',
+    },
+    180: {
+        icon: <RetweetOutlined className='cvat-object-item-menu-orientation-icon' />,
+        label: '180°',
+    },
+};
 
 function CreateURLItem(props: ItemProps): JSX.Element {
     const { toolProps } = props;
@@ -179,6 +198,34 @@ function SwitchOrientationItem(props: ItemProps): JSX.Element {
     );
 }
 
+function ChangeOrientationItem(props: ItemProps & { degrees: OrientationAngle }): JSX.Element {
+    const { toolProps, degrees } = props;
+    const { changeOrientation } = toolProps;
+    const { icon, label } = ORIENTATION_OPTIONS[degrees];
+    return (
+        <Button
+            type='link'
+            icon={icon}
+            onClick={(): void => changeOrientation(degrees)}
+            className={`cvat-object-item-menu-orientation-${degrees}`}
+        >
+            {label}
+        </Button>
+    );
+}
+
+function OrientationItem(): JSX.Element {
+    return (
+        <Button
+            type='link'
+            icon={<RetweetOutlined />}
+            className='cvat-object-item-menu-orientation'
+        >
+            Orientation
+        </Button>
+    );
+}
+
 function ResetPerspectiveItem(props: ItemProps): JSX.Element {
     const { toolProps } = props;
     const { resetCuboidPerspective } = toolProps;
@@ -262,6 +309,25 @@ function ToOneLayerForwardItem(props: Readonly<ItemProps>): JSX.Element {
     );
 }
 
+function ToLayerItem(props: Readonly<ItemProps>): JSX.Element {
+    const { toolProps } = props;
+    const { closeMenu, setLayerPopoverVisible } = toolProps;
+
+    return (
+        <Button
+            type='link'
+            icon={<VerticalAlignBottomOutlined />}
+            onClick={(): void => {
+                setLayerPopoverVisible(true);
+                closeMenu();
+            }}
+            className='cvat-object-item-menu-move-to-layer'
+        >
+            Move to layer ...
+        </Button>
+    );
+}
+
 function SwitchColorItem(props: ItemProps): JSX.Element {
     const { toolProps } = props;
     const { changeColorShortcut, colorBy, setColorPickerVisible } = toolProps;
@@ -320,11 +386,13 @@ export default function ItemMenu(props: Props): MenuProps {
         COPY = 'copy',
         PROPAGATE = 'propagate',
         SWITCH_ORIENTATION = 'switch_orientation',
+        ORIENTATION = 'orientation',
         RESET_PERSPECTIVE = 'reset_perspective',
         TO_BACKGROUND = 'to_background',
         TO_FOREGROUND = 'to_foreground',
         TO_ONE_LAYER_BACKWARD = 'to_one_layer_backward',
         TO_ONE_LAYER_FORWARD = 'to_one_layer_forward',
+        MOVE_TO_LAYER = 'move_to_layer',
         SWITCH_COLOR = 'switch_color',
         REMOVE_ITEM = 'remove_item',
         EDIT_MASK = 'edit_mask',
@@ -335,7 +403,7 @@ export default function ItemMenu(props: Props): MenuProps {
 
     const is2D = jobInstance.dimension === DimensionType.DIMENSION_2D;
 
-    const items = [{
+    const items: MenuProps['items'] = [{
         key: MenuKeys.CREATE_URL,
         label: <CreateURLItem toolProps={props} />,
     }];
@@ -386,6 +454,18 @@ export default function ItemMenu(props: Props): MenuProps {
         });
     }
 
+    if (is2D && !locked && [ShapeType.RECTANGLE, ShapeType.ELLIPSE].includes(shapeType)) {
+        items.push({
+            key: MenuKeys.ORIENTATION,
+            label: <OrientationItem />,
+            popupClassName: 'cvat-object-item-menu',
+            children: ([90, -90, 180] as const).map((degrees: OrientationAngle) => ({
+                key: `${MenuKeys.ORIENTATION}_${degrees}`,
+                label: <ChangeOrientationItem toolProps={props} degrees={degrees} />,
+            })),
+        });
+    }
+
     if (is2D && !locked && shapeType === ShapeType.CUBOID) {
         items.push({
             key: MenuKeys.RESET_PERSPECTIVE,
@@ -413,6 +493,11 @@ export default function ItemMenu(props: Props): MenuProps {
             key: MenuKeys.TO_ONE_LAYER_FORWARD,
             label: <ToOneLayerForwardItem toolProps={props} />,
         });
+
+        items.push({
+            key: MenuKeys.MOVE_TO_LAYER,
+            label: <ToLayerItem toolProps={props} />,
+        });
     }
 
     if (!locked && [ColorBy.INSTANCE, ColorBy.GROUP].includes(colorBy)) {
@@ -422,10 +507,12 @@ export default function ItemMenu(props: Props): MenuProps {
         });
     }
 
-    items.push({
-        key: MenuKeys.REMOVE_ITEM,
-        label: <RemoveItem toolProps={props} />,
-    });
+    if (props.remove) {
+        items.push({
+            key: MenuKeys.REMOVE_ITEM,
+            label: <RemoveItem toolProps={props} />,
+        });
+    }
 
     items.push({
         key: MenuKeys.RUN_ANNOTATION_ACTION,
@@ -434,6 +521,9 @@ export default function ItemMenu(props: Props): MenuProps {
 
     return {
         items,
+        onClick: (event): void => {
+            event.domEvent.stopPropagation();
+        },
         selectable: false,
         className: 'cvat-object-item-menu',
     };

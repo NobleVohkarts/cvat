@@ -10,6 +10,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from glob import glob
 from io import BufferedWriter
+from pathlib import Path
 
 from datumaro.components.annotation import (
     AnnotationType,
@@ -23,7 +24,7 @@ from datumaro.components.annotation import (
 )
 from datumaro.components.dataset import Dataset, DatasetItem
 from datumaro.components.dataset_base import DEFAULT_SUBSET_NAME, DatasetBase
-from datumaro.components.importer import Importer
+from datumaro.components.importer import ImportContext, Importer
 from datumaro.components.media import Image
 from datumaro.plugins.data_formats.cvat.base import CvatImporter as _CvatImporter
 from defusedxml import ElementTree
@@ -40,8 +41,9 @@ from cvat.apps.dataset_manager.bindings import (
     match_dm_item,
 )
 from cvat.apps.dataset_manager.util import make_zip_archive
-from cvat.apps.engine.frame_provider import FrameOutputType, make_frame_provider
+from cvat.apps.engine.media_io.frame_provider import FrameOutputType, make_frame_provider
 from cvat.apps.engine.models import FrameQuality, TaskMode
+from cvat.utils.paths import join_untrusted_path
 
 from .registry import dm_env, exporter, importer
 
@@ -57,19 +59,17 @@ class CvatPath:
 class CvatExtractor(DatasetBase):
     _SUPPORTED_SHAPES = ("box", "polygon", "polyline", "points", "skeleton")
 
-    def __init__(self, path, subsets=None):
+    def __init__(self, path, subsets=None, *, ctx: ImportContext | None = None):
         assert osp.isfile(path), path
         rootpath = osp.dirname(path)
-        images_dir = ""
-        if osp.isdir(osp.join(rootpath, CvatPath.IMAGES_DIR)):
-            images_dir = osp.join(rootpath, CvatPath.IMAGES_DIR)
+        images_dir = osp.join(rootpath, CvatPath.IMAGES_DIR)
         self._images_dir = images_dir
         self._path = path
 
         if not subsets:
             subsets = self._get_subsets_from_anno(path)
         self._subsets = subsets
-        super().__init__(subsets=self._subsets)
+        super().__init__(subsets=self._subsets, ctx=ctx)
 
         image_items = self._parse_images(images_dir, self._subsets)
         items, categories = self._parse(path)
@@ -111,7 +111,7 @@ class CvatExtractor(DatasetBase):
         items = OrderedDict()
 
         def parse_image_dir(image_dir, subset):
-            for file in sorted(glob(image_dir), key=osp.basename):
+            for file in sorted(glob(osp.join(image_dir, "*.*")), key=osp.basename):
                 name, ext = osp.splitext(osp.basename(file))
                 if ext.lower() in CvatPath.MEDIA_EXTS:
                     items[(subset, name)] = DatasetItem(
@@ -124,10 +124,10 @@ class CvatExtractor(DatasetBase):
         if subsets == [DEFAULT_SUBSET_NAME] and not osp.isdir(
             osp.join(image_dir, DEFAULT_SUBSET_NAME)
         ):
-            parse_image_dir(osp.join(image_dir, "*.*"), None)
+            parse_image_dir(image_dir, None)
         else:
             for subset in subsets:
-                parse_image_dir(osp.join(image_dir, subset, "*.*"), subset)
+                parse_image_dir(join_untrusted_path(image_dir, subset), subset)
         return items
 
     @classmethod
@@ -611,12 +611,11 @@ class CvatExtractor(DatasetBase):
 
     def _load_items(self, parsed, image_items):
         for (subset, frame_id), item_desc in parsed.items():
-            name = item_desc.get("name", "frame_%06d.PNG" % int(frame_id))
-            image = (
-                osp.join(self._images_dir, subset, name)
-                if subset
-                else osp.join(self._images_dir, name)
+            subset_dir = (
+                join_untrusted_path(self._images_dir, subset) if subset else self._images_dir
             )
+            name = item_desc.get("name", "frame_%06d.PNG" % int(frame_id))
+            image = os.fspath(join_untrusted_path(subset_dir, name))
             image_size = (item_desc.get("height"), item_desc.get("width"))
             if all(image_size):
                 image = Image.from_file(path=image, size=tuple(map(int, image_size)))
@@ -1564,7 +1563,7 @@ def dump_project_anno(dst_file: BufferedWriter, project_data: ProjectData, callb
 
 
 def dump_media_files(
-    instance_data: TaskData | JobData, img_dir: str, project_data: ProjectData = None
+    instance_data: TaskData | JobData, img_dir: Path, project_data: ProjectData = None
 ):
     frame_provider = make_frame_provider(instance_data.db_instance)
 
@@ -1589,7 +1588,7 @@ def dump_media_files(
             if project_data is None
             else project_data.frame_info[(instance_data.db_instance.id, frame_id)]["path"]
         )
-        img_path = osp.join(img_dir, frame_name + ext)
+        img_path = join_untrusted_path(img_dir, frame_name + ext)
         os.makedirs(osp.dirname(img_path), exist_ok=True)
         with open(img_path, "wb") as f:
             f.write(frame.data.getvalue())
@@ -1600,7 +1599,7 @@ def _export_task_or_job(dst_file, temp_dir, instance_data, anno_callback, save_i
         dump_task_or_job_anno(f, instance_data, anno_callback)
 
     if save_images:
-        dump_media_files(instance_data, osp.join(temp_dir, "images"))
+        dump_media_files(instance_data, Path(temp_dir, "images"))
 
     make_zip_archive(temp_dir, dst_file)
 
@@ -1618,7 +1617,7 @@ def _export_project(
     if save_images:
         for task_data in project_data.all_task_data:
             subset = get_defaulted_subset(task_data.db_instance.subset, project_data.subsets)
-            subset_dir = osp.join(temp_dir, "images", subset)
+            subset_dir = join_untrusted_path(Path(temp_dir, "images"), subset)
             os.makedirs(subset_dir, exist_ok=True)
             dump_media_files(task_data, subset_dir, project_data)
 

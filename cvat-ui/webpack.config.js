@@ -15,7 +15,7 @@ module.exports = (env, argv = {}) => {
     const sourceMapsEnabled = isDevMode ||
         (process.env.SOURCE_MAPS_ENABLED || 'false').toLocaleLowerCase() === 'true';
 
-    const defaultPlugins = ['plugins/sam'];
+    const defaultPlugins = ['plugins/sam', 'plugins/cache'];
     const plugins = process.env.CLIENT_PLUGINS ? [...defaultPlugins, ...process.env.CLIENT_PLUGINS.split(':')]
         .map((plugin) => plugin.trim()).filter((plugin) => !!plugin) : defaultPlugins;
 
@@ -46,7 +46,7 @@ module.exports = (env, argv = {}) => {
     return {
         target: 'web',
         mode: isDevMode ? 'development' : 'production',
-        devtool: sourceMapsEnabled ? 'source-map' : false,
+        devtool: sourceMapsEnabled ? (isDevMode ? 'source-map' : 'hidden-source-map') : false,
         entry: {
             'cvat-ui': './src/index.tsx',
             ...pluginPaths.reduce((acc, { entrypoint }, index) => ({
@@ -111,7 +111,13 @@ module.exports = (env, argv = {}) => {
                 '@root': path.resolve(__dirname, 'src'),
                 '@modules': path.resolve(__dirname, '..', 'node_modules'),
             },
-            modules: [path.resolve(__dirname, 'src'), 'node_modules'],
+            modules: [
+                path.resolve(__dirname, 'src'),
+                'node_modules',
+                // Fallback for plugins symlinked from outside the CVAT source tree. Keep this after
+                // 'node_modules' to preserve standard resolution of nested package dependencies.
+                path.resolve(__dirname, '..', 'node_modules'),
+            ],
         },
         module: {
             rules: [
@@ -144,11 +150,13 @@ module.exports = (env, argv = {}) => {
                             loader: 'css-loader',
                             options: {
                                 importLoaders: 2,
+                                sourceMap: false,
                             },
                         },
                         {
                             loader: 'postcss-loader',
                             options: {
+                                sourceMap: false,
                                 postcssOptions: {
                                     plugins: [
                                         [
@@ -158,7 +166,12 @@ module.exports = (env, argv = {}) => {
                                 },
                             },
                         },
-                        'sass-loader',
+                        {
+                            loader: 'sass-loader',
+                            options: {
+                                sourceMap: false,
+                            },
+                        },
                     ],
                 },
                 {
@@ -177,8 +190,11 @@ module.exports = (env, argv = {}) => {
                     ],
                 },
                 {
-                    test: /\.(png|jpg|jpeg|gif)$/i,
+                    test: /\.(png|jpg|jpeg|gif|webp)$/i,
                     type: 'asset/resource',
+                    generator: {
+                        filename: 'assets/[contenthash][ext]',
+                    },
                 },
             ],
             parser: {
@@ -215,13 +231,14 @@ module.exports = (env, argv = {}) => {
                         to  : 'assets/opencv_4.8.0.js',
                     },
                     {
-                        from: 'src/assets/*.png',
+                        from: 'src/assets/*.{png,webp}',
                         to  : 'assets/[name][ext]',
                     },
-                    {
-                        from: 'plugins/**/assets/*.(onnx|js)',
+                    ...pluginPaths.map(({ cwd }) => ({
+                        from: path.join(cwd, 'assets/*.(onnx|js|png)'),
                         to  : 'assets/[name][ext]',
-                    },
+                        noErrorOnMissing: true,
+                    })),
                 ],
             }),
         ],

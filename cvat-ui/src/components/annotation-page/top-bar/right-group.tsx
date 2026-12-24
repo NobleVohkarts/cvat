@@ -87,7 +87,7 @@ function RightGroup(props: Props): JSX.Element {
                     if (!Array.isArray(seenGuides) || seenGuides.some((el) => !Number.isInteger(el))) {
                         throw new Error('Wrong structure stored in local storage');
                     }
-                } catch (error: unknown) {
+                } catch (_error: unknown) {
                     seenGuides = [];
                 }
 
@@ -159,12 +159,19 @@ function RightGroup(props: Props): JSX.Element {
                     value={workspace}
                 >
                     {Object.values(Workspace).map((ws) => {
+                        if (jobInstance.mediaType !== 'audio' && ws === Workspace.AUDIO) {
+                            return null;
+                        }
                         if (jobInstance.dimension === DimensionType.DIMENSION_3D) {
                             if (ws === Workspace.STANDARD) {
                                 return null;
                             }
                             return (
-                                <Select.Option disabled={ws !== Workspace.STANDARD3D} key={ws} value={ws}>
+                                <Select.Option
+                                    disabled={![Workspace.STANDARD3D, Workspace.REVIEW].includes(ws)}
+                                    key={ws}
+                                    value={ws}
+                                >
                                     {ws}
                                 </Select.Option>
                             );

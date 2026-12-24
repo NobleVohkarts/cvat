@@ -52,18 +52,24 @@ function ModelActionsComponent(props: Readonly<ModelActionsProps>): JSX.Element 
     );
     const menuItems: [NonNullable<MenuProps['items']>[0], number][] = [];
     menuItems.push(...menuPlugins
-        .map(({ component, weight }): typeof menuItems[0] => [component({
+        .map(({ component, weight }): typeof menuItems[0] => [(
+            component as (pluginProps?: any) => NonNullable<MenuProps['items']>[0]
+        )({
             targetProps: props, targetState: { allModels, selectedIds },
         }), weight]),
     );
 
     // Sort menu items by weight before passing to Dropdown
     const sortedMenuItems = [...menuItems].sort((menuItem1, menuItem2) => menuItem1[1] - menuItem2[1]);
-    const finalMenuItems = sortedMenuItems.map((menuItem) => menuItem[0]);
+    const selectionExcludesModel = selectedIds.length > 1 && !selectedIds.includes(model.id);
+    const finalMenuItems = selectionExcludesModel ? [] : sortedMenuItems.map((menuItem) => menuItem[0]);
 
     const renderedTrigger = triggerElement(finalMenuItems);
     if (!renderedTrigger) {
         return null;
+    }
+    if (!finalMenuItems.length) {
+        return renderedTrigger;
     }
 
     return (
