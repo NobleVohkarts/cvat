@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import sys
 import textwrap
+import tracemalloc
 from unittest import mock
 
 import pytest
@@ -44,6 +45,20 @@ class TestMasks:
 
         bitmap = np.ones((4, 6), dtype=bool)
         assert encode_mask(bitmap) == [0, 4 * 6, 0, 0, 5, 3]
+
+    def test_encode_mask_without_bbox_does_not_allocate_per_pixel_coordinates(self) -> None:
+        # Regression test for https://github.com/cvat-ai/cvat/issues/11471
+        bitmap = np.ones((1024, 1024), dtype=bool)
+
+        tracemalloc.start()
+        try:
+            encode_mask(bitmap)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        # A pair of 64-bit coordinates per pixel would take 16 bytes per pixel.
+        assert peak < 5 * bitmap.nbytes
 
     def test_encode_mask_with_bbox(self):
         bitmap = self._bitmap_from_string("""\
